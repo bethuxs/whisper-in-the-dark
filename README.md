@@ -1,10 +1,10 @@
 # Whisper In The Dark
 
-Aplicación de escritorio para Linux que transcribe audio y vídeo con Whisper en tu equipo. Puedes elegir archivos locales o importarlos desde Google Drive. Cada transcripción se guarda como texto en el idioma del audio.
+Whisper In The Dark is a Linux desktop application that transcribes audio and video on your computer using OpenAI Whisper. Choose local files or import them from Google Drive. Each transcript is saved as plain text in the language spoken in the recording.
 
-## Instalación
+## Installation
 
-Necesitas Python 3.11 o posterior, Bash y FFmpeg. En Debian o Ubuntu puedes instalar FFmpeg y el módulo de entornos virtuales con `sudo apt install ffmpeg python3-venv`.
+You need Python 3.11 or later, Bash, and FFmpeg. On Debian or Ubuntu, install FFmpeg and Python's virtual environment support with `sudo apt install ffmpeg python3-venv`.
 
 ```bash
 git clone https://github.com/bethuxs/whisper-in-the-dark.git
@@ -14,39 +14,45 @@ python3 -m venv .venv
 ./run_app.sh
 ```
 
-La configuración inicial usa el modelo multilingüe `small` y una GPU NVIDIA con CUDA. Para usar la CPU, cambia `DEVICE="cuda"` por `DEVICE="cpu"` en [trans.sh](trans.sh). La primera transcripción descarga el modelo. Después puedes procesar archivos locales sin conexión.
+By default, the application uses the multilingual `small` model on an NVIDIA GPU with CUDA. To run on the CPU, change `DEVICE="cuda"` to `DEVICE="cpu"` in [trans.sh](trans.sh). The first transcription downloads the model. After that, you can transcribe local files offline.
 
-## Transcribir archivos
+## Transcribing files
 
-1. Pulsa **Elegir archivos** y selecciona uno o varios audios o vídeos.
-2. En **Idioma del audio**, deja **Detectar automáticamente** para que Whisper reconozca el idioma de cada archivo. Si todos están en el mismo idioma, puedes elegirlo para el lote.
-3. Los archivos locales quedan marcados al elegirlos. Ajusta el lote si lo necesitas y pulsa **Transcribir**. El botón indica cuántos vas a procesar.
-4. Cuando termine un archivo, la columna **Idioma** mostrará, por ejemplo, **Portugués (autodetectado)** o **Portugués (manual)**. Los resultados anteriores que carecen de ese dato muestran **Sin registrar**.
-5. Pulsa **Ver texto** para leer el resultado en la aplicación o **Abrir TXT** para abrirlo en el editor del sistema.
+The desktop interface is in Spanish. The steps below use the labels shown in the application.
 
-Al volver a elegir el mismo archivo, **Ver texto** recupera su TXT si el original conserva la versión procesada. Los TXT de historiales antiguos aparecen como **Resultado anterior** cuando no se puede verificar esa versión.
+1. Click **Elegir archivos** and choose one or more audio or video files.
+2. Under **Idioma del audio**, leave **Detectar automáticamente** selected to detect the language of each file. If all recordings use the same language, you can select it for the batch.
+3. Local files are checked when you add them. Adjust the selection and click **Transcribir**. The button shows how many files will be processed.
+4. When a file finishes, the **Idioma** column shows the language and how it was chosen, for example **Portugués (autodetectado)** or **Portugués (manual)**. Older results without language metadata show **Sin registrar**.
+5. Click **Ver texto** to read the transcript in the application or **Abrir TXT** to open it in your system's text editor.
 
-La aplicación guarda los TXT en `transcripts/` y el historial en `state/`. Los archivos locales originales se conservan.
+When you select a file again, **Ver texto** retrieves the saved transcript if the source still matches the processed version. Older transcripts appear as **Resultado anterior** when the source version cannot be verified.
 
-## Importar desde Google Drive
+Transcripts are stored in `transcripts/` and processing history in `state/`. The application preserves your original local files.
 
-1. En Google Cloud, activa Google Drive API y configura la pantalla de consentimiento OAuth. Si usas el modo de prueba, añade tu cuenta como usuario de prueba.
-2. Crea un cliente OAuth de tipo **Aplicación de escritorio**. Guarda el JSON descargado como `credentials.json` en la raíz del proyecto.
-3. En la aplicación, pulsa **Importar de Google Drive** y luego **Conectar Google**. Autoriza el acceso con tu cuenta.
-4. Pega el enlace o ID de un archivo o carpeta y pulsa **Buscar archivos**. Marca los resultados y transcríbelos como los archivos locales.
+## Importing from Google Drive
 
-Puedes subir un TXT o un lote desde **Más opciones**. Antes de enviar, verás la carpeta de cada archivo y si se creará o reemplazará un TXT. Si falla la subida, **Reintentar subida** reutiliza el texto local. La aplicación guarda la sesión en `token.json`. Tanto ese archivo como `credentials.json` quedan fuera de Git.
+1. Enable the Google Drive API in Google Cloud and configure the OAuth consent screen. If your project is in testing mode, add your account as a test user.
+2. Create an OAuth client of type **Desktop app**. Save the downloaded JSON as `credentials.json` in the project root.
+3. Click **Importar de Google Drive**, then **Conectar Google**, and authorize access with your Google account.
+4. Paste a file or folder link or ID, then click **Buscar archivos**. Select the results and transcribe them as you would local files.
 
-## Uso desde la terminal
+Use **Más opciones** to upload one transcript or a batch. Before uploading, review each destination folder and whether the upload will create or replace a text file. If an upload fails, **Reintentar subida** retries with the saved transcript. The application stores your session in `token.json`. Git ignores both `token.json` and `credentials.json`.
+
+## Command-line use
 
 ```bash
-./trans.sh "entrevista.mp4" "segunda entrevista.m4a"
-./trans.sh --language pt "entrevista en portugués.mp4"
+./trans.sh "interview.mp4" "second interview.m4a"
+./trans.sh --language pt "interview in Portuguese.mp4"
 ```
 
-Sin `--language`, Whisper detecta el idioma de cada archivo. El script escribe los TXT en el directorio desde el que lo ejecutas.
+Omit `--language` to detect the language of each file. The script writes the transcripts to the directory from which you run it.
 
-## Pruebas
+## Contributing
+
+Write commit messages, code, and documentation in English. See [AGENTS.md](AGENTS.md) for the project's language, design, and stack guidelines.
+
+## Tests
 
 ```bash
 .venv/bin/python -m pip install -r requirements-dev.txt
