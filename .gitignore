@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.coverage
+.pytest_cache/
+credentials.json
+token.json
+downloads/
+audio/
+transcripts/
+state/
+
+# Las ejecuciones de trans.sh desde la raíz generan TXT junto al código.
+/*.txt
+!/requirements.txt
+!/requirements-dev.txt
