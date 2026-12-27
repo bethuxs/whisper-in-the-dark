@@ -740,3 +740,22 @@ def test_restore_legacy_record_and_pin_processed_version(tmp_path):
     txt.unlink()
     missing = store.restore(sample_file())
     assert missing.status == "TXT no disponible" and not missing.can_upload
+
+
+def test_drive_upload_rejects_unreviewed_replacement_and_ambiguous_names(tmp_path):
+    client = app.DriveClient()
+    files = Mock()
+    client.service = Mock()
+    client.service.files.return_value = files
+    files.list.return_value = ExecResult({"files": []})
+    assert client.ensure_transcript_folder("root", "sub", create=False) == ""
+    assert client.existing_transcript("", "A.txt") == ""
+    files.create.assert_not_called()
+    client.ensure_transcript_folder = Mock(return_value="destino")
+    files.list.return_value = ExecResult({"files": [{"id": "otro"}]})
+    with pytest.raises(ValueError, match="destino cambió"):
+        client.upload_or_update_transcript("root", sample_file(), tmp_path / "A.txt", expected_id="")
+    files.update.assert_not_called()
+    files.list.return_value = ExecResult({"files": [{"id": "a"}, {"id": "b"}]})
+    with pytest.raises(ValueError, match="varios archivos"):
+        client.existing_transcript("destino", "A.txt")

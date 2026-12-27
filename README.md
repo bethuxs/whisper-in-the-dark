@@ -20,9 +20,11 @@ La configuración inicial usa el modelo multilingüe `small` y una GPU NVIDIA co
 
 1. Pulsa **Elegir archivos** y selecciona uno o varios audios o vídeos.
 2. En **Idioma del audio**, deja **Detectar automáticamente** para que Whisper reconozca el idioma de cada archivo. Si todos están en el mismo idioma, puedes elegirlo para el lote.
-3. Marca los archivos que quieras procesar y pulsa **Transcribir**. El botón indica cuántos archivos has marcado.
+3. Los archivos locales quedan marcados al elegirlos. Ajusta el lote si lo necesitas y pulsa **Transcribir**. El botón indica cuántos vas a procesar.
 4. Cuando termine un archivo, la columna **Idioma** mostrará, por ejemplo, **Portugués (autodetectado)** o **Portugués (manual)**. Los resultados anteriores que carecen de ese dato muestran **Sin registrar**.
 5. Pulsa **Ver texto** para leer el resultado en la aplicación o **Abrir TXT** para abrirlo en el editor del sistema.
+
+Al volver a elegir el mismo archivo, **Ver texto** recupera su TXT si el original conserva la versión procesada. Los TXT de historiales antiguos aparecen como **Resultado anterior** cuando no se puede verificar esa versión.
 
 La aplicación guarda los TXT en `transcripts/` y el historial en `state/`. Los archivos locales originales se conservan.
 
@@ -33,7 +35,7 @@ La aplicación guarda los TXT en `transcripts/` y el historial en `state/`. Los 
 3. En la aplicación, pulsa **Importar de Google Drive** y luego **Conectar Google**. Autoriza el acceso con tu cuenta.
 4. Pega el enlace o ID de un archivo o carpeta y pulsa **Buscar archivos**. Marca los resultados y transcríbelos como los archivos locales.
 
-Puedes subir los TXT a Drive desde **Más opciones**. La aplicación guarda la sesión en `token.json`. Tanto ese archivo como `credentials.json` quedan fuera de Git.
+Puedes subir un TXT o un lote desde **Más opciones**. Antes de enviar, verás la carpeta de cada archivo y si se creará o reemplazará un TXT. Si falla la subida, **Reintentar subida** reutiliza el texto local. La aplicación guarda la sesión en `token.json`. Tanto ese archivo como `credentials.json` quedan fuera de Git.
 
 ## Uso desde la terminal
 

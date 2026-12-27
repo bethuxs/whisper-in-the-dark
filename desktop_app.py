@@ -193,13 +193,24 @@ class DriveFile:
     can_trash: bool
     web_view_link: str
     parent_id: str = ""
-    local_state: str = "nuevo"
     local_path: str = ""
     root_folder_id: str = ""
 
+    @classmethod
+    def from_local(cls, path: Path) -> DriveFile:
+        stat = path.stat()
+        seconds, nanos = divmod(stat.st_mtime_ns, 1_000_000_000)
+        timestamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(seconds))
+        return cls(
+            id=f"local:{path}", name=path.name,
+            mime_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+            size=stat.st_size, modified_time=f"{timestamp}.{nanos:09d}Z",
+            folder_path=str(path.parent), can_trash=False, web_view_link="", local_path=str(path),
+        )
+
     @property
     def version(self) -> str:
-        return json.dumps([self.modified_time, self.size, self.mime_type])
+        return json.dumps([self.modified_time, self.size, self.mime_type]) if self.modified_time else ""
 
     @property
     def display_path(self) -> str:
@@ -822,6 +833,8 @@ class DriveClient:
             .execute()
         )
         existing = response.get("files", [])
+        if len(existing) > 1:
+            raise ValueError(f"Hay varias carpetas llamadas {name} bajo el mismo destino de Drive.")
         if existing:
             folder_id = existing[0]["id"]
         elif not create:
@@ -974,9 +987,11 @@ class ProcessWorker(QThread):
                 audio_path = AUDIO_DIR / f"{prefix}.wav"
                 expected_transcript = TRANSCRIPTS_DIR / f"{audio_path.stem}.txt"
 
-                if job.drive_file.is_local:
+                source = job.drive_file
+                if source.is_local:
                     if not input_path.is_file():
                         raise FileNotFoundError(f"No existe el archivo local: {input_path}")
+                    source = DriveFile.from_local(input_path)
                     self._update(job.id, status="preparando", message="Leyendo archivo local", progress=0)
                 else:
                     download_path = input_path
@@ -999,6 +1014,8 @@ class ProcessWorker(QThread):
 
                 self._update(job.id, status="convirtiendo", message="Convirtiendo a WAV", progress=0)
                 convert_to_wav(input_path, audio_path)
+                if source.is_local and DriveFile.from_local(input_path).version != source.version:
+                    raise ValueError("El original cambió durante la conversión. Reintenta la transcripción.")
 
                 self._update(job.id, status="transcribiendo", message="Transcribiendo 0%", progress=0)
                 detected_language = run_transcription(
@@ -1015,13 +1032,14 @@ class ProcessWorker(QThread):
                 )
 
                 self.state_store.mark_processed(
-                    job.drive_file, str(expected_transcript), selected_language=job.language,
+                    source, str(expected_transcript), selected_language=job.language,
                     detected_language=detected_language,
                 )
                 self._update(
                     job.id,
                     status="listo",
-                    message="Transcripcion lista",
+                    drive_file=source,
+                    message="Transcripción lista",
                     progress=100,
                     transcript_path=str(expected_transcript),
                     detected_language=detected_language,
@@ -1635,7 +1653,7 @@ class MainWindow(QMainWindow):
         self._refresh_actions()
 
     def _auth_failed(self, error: str, show_dialog: bool = True) -> None:
-        self.auth_status_label.setText("Sin conectar")
+        self.auth_status_label.setText(f"No se pudo conectar. {error}")
         if show_dialog:
             QMessageBox.warning(self, "Google", error)
             self._refresh_credentials_hint()
@@ -1670,14 +1688,17 @@ class MainWindow(QMainWindow):
     def _files_loaded(self, result) -> None:
         files, root = result
         for file in files:
-            file.root_folder_id = root
             old_row = self.rows.get(file.id)
             if old_row is not None:
                 current = self._row_job(old_row)
                 if current.drive_file.version == file.version:
                     current.drive_file.can_trash = file.can_trash
+                    if file.is_local:
+                        self.files_table.item(old_row, 0).setCheckState(Qt.Checked)
+                    self._paint_job(current)
                     continue
                 del self.jobs[current.id]
+            file.root_folder_id = root
             job = self.state_store.restore(file)
             self.jobs[job.id] = job
             if old_row is None:
@@ -1724,20 +1745,10 @@ class MainWindow(QMainWindow):
             path = Path(value).expanduser().resolve()
             if not path.is_file() or path.suffix.lower() not in MEDIA_EXTENSIONS:
                 continue
-            stat = path.stat()
-            files.append(
-                DriveFile(
-                    id=f"local:{path}",
-                    name=path.name,
-                    mime_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
-                    size=stat.st_size,
-                    modified_time=f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(stat.st_mtime))}.{stat.st_mtime_ns % 10**9:09d}Z",
-                    folder_path=str(path.parent),
-                    can_trash=False,
-                    web_view_link="",
-                    local_path=str(path),
-                )
-            )
+            try:
+                files.append(DriveFile.from_local(path))
+            except OSError as exc:
+                self.append_log(f"{path.name} · {exc}")
 
         if not files:
             QMessageBox.warning(self, "Archivos locales", "No seleccionaste archivos de audio o video compatibles.")
@@ -1839,7 +1850,7 @@ class MainWindow(QMainWindow):
 
     def _paint_job(self, job: TranscriptionJob) -> None:
         row = self.rows[job.drive_file.id]
-        state = job.status.capitalize()
+        state = "TXT no disponible" if job.transcript_path and not job.readable else job.status.capitalize()
         if job.status in {"transcribiendo", "descargando"}:
             state += " · " + progress_display(job.progress, job.message)
         self.files_table.item(row, 1).setText(state)
@@ -1855,7 +1866,7 @@ class MainWindow(QMainWindow):
             label = "Transcribir"
         action.setText(label)
         action.setAccessibleName(f"{label} · {job.drive_file.name}")
-        action.setEnabled(job.readable or not self._busy())
+        action.setEnabled(label == "Ver texto" or not self._busy())
 
     def _notify_terminal_job(self, job: TranscriptionJob) -> None:
         if job.status not in {"listo", "subido", "en papelera", "error", "error de subida"}:
@@ -2019,8 +2030,6 @@ class MainWindow(QMainWindow):
                 text = Path(job.transcript_path).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 self.metadata.setText(info + "\nEl TXT ya no está disponible o no se puede leer.")
-                if job.status not in {"error", "error de subida"}:
-                    job.status = "TXT no disponible"
                 self._paint_job(job)
                 return False
             self.preview_watcher.addPath(job.transcript_path)
@@ -2049,7 +2058,7 @@ class MainWindow(QMainWindow):
         self.drive_help.setVisible(not connected and not self.credentials_valid)
         self.folder_input.setVisible(connected)
         self.search_button.setVisible(connected)
-        self.search_button.setEnabled(connected and not busy)
+        self.search_button.setEnabled(connected and not busy and not auth_running)
         self.local_files_button.setEnabled(not busy)
         self.drive_button.setEnabled(not busy)
         self.language_combo.setEnabled(not busy)
@@ -2065,8 +2074,11 @@ class MainWindow(QMainWindow):
         self.transcribe_button.setEnabled(bool(count) and not busy)
         selected = self.selected_jobs()
         can_upload = any(job.can_upload for job in selected)
-        self.upload_selected_action.setText("Reintentar subida" if len(selected) == 1
-                                            and selected[0].status == "error de subida" else "Subir selección a Drive")
+        upload_count = sum(job.can_upload for job in selected)
+        upload_label = f"Subir {upload_count} TXT seleccionados" if upload_count > 1 else "Subir el TXT seleccionado"
+        if len(selected) == 1 and selected[0].status == "error de subida":
+            upload_label = "Reintentar subida"
+        self.upload_selected_action.setText(upload_label)
         self.upload_selected_action.setVisible(connected and can_upload)
         self.upload_ready_action.setVisible(connected and any(job.can_upload for job in self.jobs.values()))
         self.trash_action.setVisible(connected and any(job.can_trash for job in selected))
@@ -2074,7 +2086,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(not busy)
         for job in self.jobs.values():
             button = self.files_table.cellWidget(self.rows[job.drive_file.id], 3)
-            button.setEnabled(not busy or job.readable)
+            button.setEnabled(not busy or button.text() == "Ver texto")
 
     def closeEvent(self, event) -> None:
         if self._busy() or (self.auth_worker and self.auth_worker.isRunning()):

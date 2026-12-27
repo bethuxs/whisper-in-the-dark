@@ -253,3 +253,43 @@ def test_restore_results_on_reopening(window, monkeypatch, tmp_path, language, d
     assert reopened.files_table.item(0, 2).text() == "—"
     assert reopened.transcript_preview.toPlainText() == ""
     reopened.close()
+
+
+def test_credential_help_and_local_picker_cancel_or_unsupported(window, monkeypatch, tmp_path):
+    warning = Mock()
+    monkeypatch.setattr(QMessageBox, "warning", warning)
+    window._open_drive()
+    window._auth_failed("Google requiere activar Drive API")
+    warning.assert_called_once()
+    window.drive_dialog.reject()
+    import_local(window, monkeypatch)
+    assert window.workspace.isHidden()
+    other = tmp_path / "notas.txt"
+    other.write_text("Notas")
+    import_local(window, monkeypatch, other)
+    assert warning.call_count == 2
+    assert window.files_table.rowCount() == 0
+
+
+def test_notifications_once_per_terminal_state(window, monkeypatch):
+    window._files_loaded(([sample_file()], "root"))
+    job = window._row_job(0)
+    notice = window._show_system_notification
+    update = {"status": "error", "error": "Sin audio"}
+    window.apply_job_update(job.id, update)
+    window.apply_job_update(job.id, update)
+    notice.assert_called_once()
+    assert "Sin audio" in notice.call_args.args[1]
+
+
+def test_job_without_parent_keeps_local_result(window, tmp_path):
+    window.drive_client.service = object()
+    txt = tmp_path / "texto.txt"
+    txt.write_text("texto")
+    window._files_loaded(([sample_file()], ""))
+    job = window._row_job(0)
+    window.apply_job_update(job.id, {"status": "listo", "transcript_path": str(txt)})
+    window.files_table.selectRow(0)
+    assert window.transcript_preview.toPlainText() == "texto"
+    assert not window.upload_selected_action.isVisible()
+    assert not window.upload_ready_action.isVisible()

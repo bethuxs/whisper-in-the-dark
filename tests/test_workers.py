@@ -177,7 +177,7 @@ def test_process_worker_uses_local_file_without_downloading(monkeypatch, tmp_pat
 
     client.download_file.assert_not_called()
     assert source.read_bytes() == b"original"
-    assert worker.state_store.restore(job.drive_file).language_label == "Portugués (manual)"
+    assert worker.state_store.restore(app.DriveFile.from_local(source)).language_label == "Portugués (manual)"
     assert updates[-1][1]["status"] == "listo"
 
 
@@ -197,3 +197,37 @@ def test_trash_worker_success_and_failure(tmp_path, qapp):
     assert "denied" in updates[1][1]["error"]
     assert finished == [()]
     assert state_store.get(job_ok.drive_file.id)["trashed"] == 1
+
+
+def test_drive_batch_review_and_upload_use_each_origin(tmp_path, qapp):
+    txt = tmp_path / "A.txt"
+    txt.write_text("listo")
+    jobs = [
+        app.TranscriptionJob(key, sample_file(id=key, root_folder_id=key), status="listo", transcript_path=str(txt))
+        for key in ("A", "B")
+    ]
+    client = Mock()
+    client.require_service.return_value.files.return_value.get.return_value.execute.return_value = {"name": "Equipo"}
+    client.existing_transcript.side_effect = ["reemplazo", ""]
+    review = app.UploadReviewWorker(client, jobs)
+    output = collect_signal(review.ready)
+    review.run()
+    targets = output[0][0]
+    assert [target.folder_label for target in targets] == [
+        "Equipo [A] / Transcripciones / sub", "Equipo [B] / Transcripciones / sub",
+    ]
+    assert [call.args[0] for call in client.ensure_transcript_folder.call_args_list] == ["A", "B"]
+    assert all(call.kwargs == {"create": False} for call in client.ensure_transcript_folder.call_args_list)
+    client.upload_or_update_transcript.assert_not_called()
+    client.upload_or_update_transcript.return_value = {"id": "txt", "link": "link"}
+    store = app.StateStore(tmp_path / "state.sqlite3")
+    for job in jobs:
+        store.mark_processed(job.drive_file, str(txt))
+    app.UploadWorker(client, targets, store).run()
+    calls = client.upload_or_update_transcript.call_args_list
+    assert [(call.args[0], call.kwargs["expected_id"]) for call in calls] == [("A", "reemplazo"), ("B", "")]
+    client.existing_transcript.side_effect = None
+    review = app.UploadReviewWorker(client, [jobs[0], jobs[0]])
+    failed = collect_signal(review.failed)
+    review.run()
+    assert "comparten el destino" in failed[0][0]
