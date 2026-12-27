@@ -685,7 +685,7 @@ def test_run_transcription_reads_carriage_return_progress(monkeypatch, tmp_path)
     class FakePopenProgress:
         def __init__(self, command, **kwargs):
             expected.write_text("texto", encoding="utf-8")
-            self.stdout = io.StringIO(" 12%|#\r 88%|########\nfinal\n")
+            self.stdout = io.StringIO("Detected language: Portuguese\n 12%|#\r 88%|########\nfinal\n")
 
         def wait(self):
             return 0
@@ -693,7 +693,7 @@ def test_run_transcription_reads_carriage_return_progress(monkeypatch, tmp_path)
     logs = []
     progress = []
     monkeypatch.setattr(app.subprocess, "Popen", FakePopenProgress)
-    app.run_transcription(audio, expected, logs.append, progress.append)
+    assert app.run_transcription(audio, expected, logs.append, progress.append) == "Portuguese"
     assert progress == [12, 88]
     assert logs[-1] == "final"
 
@@ -707,3 +707,36 @@ def test_cleanup_temp_files(tmp_path):
     app.cleanup_temp_files(keep, directory, remove)
     assert directory.exists()
     assert not remove.exists()
+
+
+def test_restore_legacy_record_and_pin_processed_version(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "state.sqlite3"
+    txt = tmp_path / "resultado.txt"
+    txt.write_text("un resultado previo")
+    file = sample_file(root_folder_id="a")
+    store = app.StateStore(db)
+    store.mark_processed(file, str(txt))
+    with sqlite3.connect(db) as connection:
+        for column in ("processed_version", "processed_root", "processed_folder",
+                       "selected_language", "detected_language"):
+            connection.execute(f"ALTER TABLE drive_files DROP COLUMN {column}")
+
+    store = app.StateStore(db)
+    legacy = store.restore(sample_file(root_folder_id="b"))
+    assert legacy.status == "resultado anterior"
+    assert legacy.language_label == "Sin registrar"
+    assert legacy.readable and not legacy.can_upload
+    assert store.get(file.id)["processed_version"] is None
+    store.mark_processed(file, str(txt))
+    recovered = store.restore(sample_file(root_folder_id="b", folder_path="otro"))
+    assert recovered.can_upload
+    assert (recovered.drive_file.root_folder_id, recovered.drive_file.folder_path) == ("a", "sub")
+    for _ in range(2):
+        changed = store.restore(sample_file(size=file.size + 1))
+        assert changed.status == "original modificado"
+        assert not changed.readable
+    txt.unlink()
+    missing = store.restore(sample_file())
+    assert missing.status == "TXT no disponible" and not missing.can_upload

@@ -21,7 +21,8 @@ La configuración inicial usa el modelo multilingüe `small` y una GPU NVIDIA co
 1. Pulsa **Elegir archivos** y selecciona uno o varios audios o vídeos.
 2. En **Idioma del audio**, deja **Detectar automáticamente** para que Whisper reconozca el idioma de cada archivo. Si todos están en el mismo idioma, puedes elegirlo para el lote.
 3. Marca los archivos que quieras procesar y pulsa **Transcribir**. El botón indica cuántos archivos has marcado.
-4. Cuando termine un archivo, pulsa **Ver texto** para leer el resultado en la aplicación o **Abrir TXT** para abrirlo en el editor del sistema.
+4. Cuando termine un archivo, la columna **Idioma** mostrará, por ejemplo, **Portugués (autodetectado)** o **Portugués (manual)**. Los resultados anteriores que carecen de ese dato muestran **Sin registrar**.
+5. Pulsa **Ver texto** para leer el resultado en la aplicación o **Abrir TXT** para abrirlo en el editor del sistema.
 
 La aplicación guarda los TXT en `transcripts/` y el historial en `state/`. Los archivos locales originales se conservan.
 

@@ -71,6 +71,7 @@ def test_process_worker_success(monkeypatch, tmp_path, qapp):
         expected_transcript.write_text("texto", encoding="utf-8")
         log_callback("ok")
         progress_callback(77)
+        return "Portuguese"
 
     client.download_file.side_effect = fake_download
     monkeypatch.setattr(app, "convert_to_wav", fake_convert)
@@ -85,6 +86,8 @@ def test_process_worker_success(monkeypatch, tmp_path, qapp):
 
     assert [update[1]["status"] for update in updates if "status" in update[1]][-1] == "listo"
     assert updates[-1][1]["transcript_path"].endswith(".txt")
+    assert updates[-1][1]["detected_language"] == "Portuguese"
+    assert state_store.restore(job.drive_file).language_label == "Portugués (autodetectado)"
     assert any(update[1].get("progress") == 25 for update in updates)
     assert any(update[1].get("progress") == 77 for update in updates)
     assert updates[-1][1]["progress"] == 100
@@ -174,6 +177,7 @@ def test_process_worker_uses_local_file_without_downloading(monkeypatch, tmp_pat
 
     client.download_file.assert_not_called()
     assert source.read_bytes() == b"original"
+    assert worker.state_store.restore(job.drive_file).language_label == "Portugués (manual)"
     assert updates[-1][1]["status"] == "listo"
 
 

@@ -100,11 +100,15 @@ def test_local_selection_and_mixed_batch(window, monkeypatch, tmp_path):
     assert "42%" in window.files_table.item(0, 1).text()
     txt = tmp_path / "A.txt"
     txt.write_text("Texto de A")
-    window.process_worker.job_update.emit(a.id, {"status": "listo", "transcript_path": str(txt)})
+    window.process_worker.job_update.emit(a.id, {
+        "status": "listo", "transcript_path": str(txt), "detected_language": "Portuguese",
+    })
+    assert window.files_table.item(0, 2).text() == "Portugués (autodetectado)"
+    assert window.files_table.item(1, 2).text() == "—"
     window.process_worker.job_update.emit(b.id, {"status": "error", "error": "Audio ilegible"})
     window.process_worker.finished.emit()
     assert window.statusBar().currentMessage() == "1 transcripción lista · 1 archivo con error"
-    window.files_table.cellWidget(1, 2).click()
+    window.files_table.cellWidget(1, 3).click()
     assert [job.drive_file.name for job in window.process_worker.jobs] == ["B.mp4"]
     assert window._row_job(0) is a
 
@@ -177,7 +181,7 @@ def test_review_destinations_retry_and_trash(window, monkeypatch, tmp_path):
     window.upload_worker.job_update.emit(jobs[0].id, {"status": "error de subida", "error": "Sin espacio"})
     window.upload_worker.finished.emit()
     assert "1 con error" in window.statusBar().currentMessage()
-    window.files_table.cellWidget(0, 2).click()
+    window.files_table.cellWidget(0, 3).click()
     assert window.transcript_preview.toPlainText() == "Texto"
     assert window.review_worker.jobs == [jobs[0]]
     window.apply_job_update(jobs[0].id, {"status": "subido", "upload_id": "subido", "error": ""})
@@ -207,7 +211,7 @@ def test_portable_layout_and_busy_states(window, monkeypatch, qapp):
     qapp.processEvents()
     assert window.width() == 1024
     assert window.files_table.horizontalScrollBar().maximum() == 0
-    assert window.files_table.cellWidget(0, 2).isVisible()
+    assert window.files_table.cellWidget(0, 3).isVisible()
     window._show_log()
     window.append_log("Ejemplo")
     assert window.log_output.toPlainText() == "Ejemplo"
@@ -217,28 +221,35 @@ def test_portable_layout_and_busy_states(window, monkeypatch, qapp):
     window.process_worker = worker
     window._refresh_actions()
     assert not window.local_files_button.isEnabled()
-    assert not window.files_table.cellWidget(0, 2).isEnabled()
+    assert not window.files_table.cellWidget(0, 3).isEnabled()
     assert not window.close()
     window.process_worker = None
 
 
-def test_restore_results_on_reopening(window, monkeypatch, tmp_path):
+@pytest.mark.parametrize(("language", "detected", "label"), [
+    ("pt", None, "Portugués (manual)"),
+    (None, "Haitian Creole", "Criollo haitiano (autodetectado)"),
+    (None, None, "Sin registrar"),
+])
+def test_restore_results_on_reopening(window, monkeypatch, tmp_path, language, detected, label):
     audio = tmp_path / "A.wav"
     audio.touch()
     txt = tmp_path / "A.txt"
     txt.write_text("Texto guardado")
     import_local(window, monkeypatch, audio)
     file = window._row_job(0).drive_file
-    window.state_store.mark_processed(file, str(txt))
+    window.state_store.mark_processed(file, str(txt), selected_language=language, detected_language=detected)
     reopened = app.MainWindow()
     reopened.show()
     import_local(reopened, monkeypatch, audio)
-    assert reopened.files_table.cellWidget(0, 2).text() == "Ver texto"
-    reopened.files_table.cellWidget(0, 2).click()
+    assert reopened.files_table.item(0, 2).text() == label
+    assert reopened.files_table.cellWidget(0, 3).text() == "Ver texto"
+    reopened.files_table.cellWidget(0, 3).click()
     assert reopened.transcript_preview.toPlainText() == "Texto guardado"
     audio.write_bytes(b"Modificado")
     import_local(reopened, monkeypatch, audio)
     assert reopened.files_table.rowCount() == 1
     assert reopened._row_job(0).status == "original modificado"
+    assert reopened.files_table.item(0, 2).text() == "—"
     assert reopened.transcript_preview.toPlainText() == ""
     reopened.close()

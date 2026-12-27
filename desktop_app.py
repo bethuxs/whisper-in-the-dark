@@ -80,6 +80,48 @@ ENABLE_DRIVE_API_URL = "https://console.cloud.google.com/apis/library/drive.goog
 GOOGLE_AUTH_AUDIENCE_URL = "https://console.cloud.google.com/auth/audience"
 GOOGLE_GUIDE_URL = "https://developers.google.com/workspace/drive/api/quickstart/python"
 
+# Whisper imprime el nombre inglés al detectar el idioma.
+LANGUAGE_NAMES = {
+    "Afrikaans": "Afrikáans", "Albanian": "Albanés", "Amharic": "Amárico",
+    "Arabic": "Árabe", "Armenian": "Armenio", "Assamese": "Asamés",
+    "Azerbaijani": "Azerí", "Bashkir": "Baskir", "Basque": "Euskera",
+    "Belarusian": "Bielorruso", "Bengali": "Bengalí", "Bosnian": "Bosnio",
+    "Breton": "Bretón", "Bulgarian": "Búlgaro", "Cantonese": "Cantonés",
+    "Catalan": "Catalán", "Chinese": "Chino", "Croatian": "Croata",
+    "Czech": "Checo", "Danish": "Danés", "Dutch": "Neerlandés",
+    "English": "Inglés", "Estonian": "Estonio", "Faroese": "Feroés",
+    "Finnish": "Finés", "French": "Francés", "Galician": "Gallego",
+    "Georgian": "Georgiano", "German": "Alemán", "Greek": "Griego",
+    "Gujarati": "Guyaratí", "Haitian Creole": "Criollo haitiano", "Hausa": "Hausa",
+    "Hawaiian": "Hawaiano", "Hebrew": "Hebreo", "Hindi": "Hindi",
+    "Hungarian": "Húngaro", "Icelandic": "Islandés", "Indonesian": "Indonesio",
+    "Italian": "Italiano", "Japanese": "Japonés", "Javanese": "Javanés",
+    "Kannada": "Canarés", "Kazakh": "Kazajo", "Khmer": "Jemer",
+    "Korean": "Coreano", "Lao": "Lao", "Latin": "Latín", "Latvian": "Letón",
+    "Lingala": "Lingala", "Lithuanian": "Lituano", "Luxembourgish": "Luxemburgués",
+    "Macedonian": "Macedonio", "Malagasy": "Malgache", "Malay": "Malayo",
+    "Malayalam": "Malabar", "Maltese": "Maltés", "Maori": "Maorí",
+    "Marathi": "Maratí", "Mongolian": "Mongol", "Myanmar": "Birmano",
+    "Nepali": "Nepalí", "Norwegian": "Noruego", "Nynorsk": "Noruego nynorsk",
+    "Occitan": "Occitano", "Pashto": "Pastún", "Persian": "Persa", "Polish": "Polaco",
+    "Portuguese": "Portugués", "Punjabi": "Punyabí", "Romanian": "Rumano",
+    "Russian": "Ruso", "Sanskrit": "Sánscrito", "Serbian": "Serbio",
+    "Shona": "Shona", "Sindhi": "Sindhi", "Sinhala": "Cingalés",
+    "Slovak": "Eslovaco", "Slovenian": "Esloveno", "Somali": "Somalí",
+    "Spanish": "Español", "Sundanese": "Sondanés", "Swahili": "Suajili",
+    "Swedish": "Sueco", "Tagalog": "Tagalo", "Tajik": "Tayiko",
+    "Tamil": "Tamil", "Tatar": "Tártaro", "Telugu": "Telugu", "Thai": "Tailandés",
+    "Tibetan": "Tibetano", "Turkish": "Turco", "Turkmen": "Turcomano",
+    "Ukrainian": "Ucraniano", "Urdu": "Urdu", "Uzbek": "Uzbeko",
+    "Vietnamese": "Vietnamita", "Welsh": "Galés", "Yiddish": "Yidis", "Yoruba": "Yoruba",
+}
+
+MANUAL_LANGUAGES = {
+    "de": "German", "ar": "Arabic", "ca": "Catalan", "zh": "Chinese", "ko": "Korean",
+    "es": "Spanish", "eu": "Basque", "fr": "French", "gl": "Galician", "en": "English",
+    "it": "Italian", "ja": "Japanese", "pt": "Portuguese", "ru": "Russian",
+}
+
 MEDIA_EXTENSIONS = {
     ".3gp",
     ".aac",
@@ -178,6 +220,17 @@ class TranscriptionJob:
     trashed: bool = False
     error: str = ""
     language: str | None = None
+    detected_language: str | None = None
+
+    @property
+    def language_label(self) -> str:
+        if self.language:
+            name = MANUAL_LANGUAGES.get(self.language, self.language)
+            return f"{LANGUAGE_NAMES.get(name, name)} (manual)"
+        if self.detected_language:
+            name = LANGUAGE_NAMES.get(self.detected_language, self.detected_language)
+            return f"{name} (autodetectado)"
+        return "Sin registrar" if self.transcript_path else "—"
 
     @property
     def readable(self) -> bool:
@@ -240,7 +293,8 @@ class StateStore:
             # Existing rows lack a snapshot of the version that produced their TXT.
             connection.execute("BEGIN IMMEDIATE")
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(drive_files)")}
-            for name in ("processed_version", "processed_root", "processed_folder"):
+            for name in ("processed_version", "processed_root", "processed_folder",
+                         "selected_language", "detected_language"):
                 if name not in columns:
                     connection.execute(f"ALTER TABLE drive_files ADD COLUMN {name} TEXT")
 
@@ -255,6 +309,8 @@ class StateStore:
             job.status = "original modificado"
             return job
         job.transcript_path = row["transcript_path"] or ""
+        job.language = row["selected_language"]
+        job.detected_language = row["detected_language"]
         if not job.readable:
             job.status = "TXT no disponible"
         elif not version:
@@ -329,19 +385,23 @@ class StateStore:
                 (drive_file_id,),
             ).fetchone()
 
-    def mark_processed(self, drive_file: DriveFile, transcript_path: str) -> None:
+    def mark_processed(
+        self, drive_file: DriveFile, transcript_path: str, *,
+        selected_language: str | None = None, detected_language: str | None = None,
+    ) -> None:
         self.record_seen(drive_file)
         with self._connect() as connection:
             connection.execute(
                 """
                 UPDATE drive_files
                 SET processed_version = ?, processed_root = ?, processed_folder = ?,
+                    selected_language = ?, detected_language = ?,
                     transcript_path = ?, last_processed_at = ?, uploaded_file_id = NULL,
                     uploaded_link = NULL, uploaded_at = NULL, trashed = 0, trashed_at = NULL
                 WHERE drive_file_id = ?
                 """,
                 (drive_file.version, drive_file.root_folder_id, drive_file.folder_path,
-                 transcript_path, timestamp_now(), drive_file.id),
+                 selected_language, detected_language, transcript_path, timestamp_now(), drive_file.id),
             )
 
     def mark_uploaded(self, drive_file: DriveFile, upload_id: str, upload_link: str) -> None:
@@ -934,7 +994,7 @@ class ProcessWorker(QThread):
                 convert_to_wav(input_path, audio_path)
 
                 self._update(job.id, status="transcribiendo", message="Transcribiendo 0%", progress=0)
-                run_transcription(
+                detected_language = run_transcription(
                     audio_path,
                     expected_transcript,
                     self.log.emit,
@@ -947,13 +1007,17 @@ class ProcessWorker(QThread):
                     language=job.language,
                 )
 
-                self.state_store.mark_processed(job.drive_file, str(expected_transcript))
+                self.state_store.mark_processed(
+                    job.drive_file, str(expected_transcript), selected_language=job.language,
+                    detected_language=detected_language,
+                )
                 self._update(
                     job.id,
                     status="listo",
                     message="Transcripcion lista",
                     progress=100,
                     transcript_path=str(expected_transcript),
+                    detected_language=detected_language,
                     error="",
                 )
             except Exception as exc:
@@ -1157,7 +1221,8 @@ def convert_to_wav(input_path: Path, output_path: Path) -> None:
 def run_transcription(
     audio_path: Path, expected_transcript: Path, log_callback, progress_callback=None,
     *, language: str | None = None,
-) -> None:
+) -> str | None:
+    """Devuelve el idioma anunciado por Whisper durante la detección automática."""
     if not SCRIPT_PATH.exists():
         raise FileNotFoundError(f"No existe {SCRIPT_PATH}")
 
@@ -1177,10 +1242,15 @@ def run_transcription(
     captured: list[str] = []
     assert process.stdout is not None
 
+    detected_language = None
+
     def emit_output(segment: str) -> None:
+        nonlocal detected_language
         clean = segment.strip()
         if not clean:
             return
+        if language is None and clean.startswith("Detected language: "):
+            detected_language = clean.removeprefix("Detected language: ").strip() or None
         captured.append(clean + "\n")
         log_callback(clean)
         percent = extract_percent(clean)
@@ -1208,6 +1278,7 @@ def run_transcription(
         raise RuntimeError(tail("".join(captured)) or "trans.sh fallo.")
     if not expected_transcript.exists():
         raise RuntimeError(f"No se genero el TXT esperado: {expected_transcript}")
+    return detected_language
 
 
 def cleanup_temp_files(*paths: Path) -> None:
@@ -1356,13 +1427,8 @@ class MainWindow(QMainWindow):
         self.language_combo = QComboBox()
         language_label.setBuddy(self.language_combo)
         self.language_combo.addItem("Detectar automáticamente", None)
-        for name, code in (
-            ("Alemán", "de"), ("Árabe", "ar"), ("Catalán", "ca"), ("Chino", "zh"),
-            ("Coreano", "ko"), ("Español", "es"), ("Euskera", "eu"), ("Francés", "fr"),
-            ("Gallego", "gl"), ("Inglés", "en"), ("Italiano", "it"), ("Japonés", "ja"),
-            ("Portugués", "pt"), ("Ruso", "ru"),
-        ):
-            self.language_combo.addItem(name, code)
+        for code, name in MANUAL_LANGUAGES.items():
+            self.language_combo.addItem(LANGUAGE_NAMES[name], code)
         selection.addWidget(language_label)
         selection.addWidget(self.language_combo)
         selection.addWidget(self.transcribe_button)
@@ -1377,14 +1443,15 @@ class MainWindow(QMainWindow):
         selection.addWidget(self.more_button)
         work.addLayout(selection)
 
-        self.files_table = QTableWidget(0, 3)
+        self.files_table = QTableWidget(0, 4)
         self.files_table.setAccessibleName("Archivos para transcribir")
-        self.files_table.setHorizontalHeaderLabels(["Archivo", "Estado", "Acción"])
+        self.files_table.setHorizontalHeaderLabels(["Archivo", "Estado", "Idioma", "Acción"])
         head = self.files_table.horizontalHeader()
         head.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         head.setSectionResizeMode(0, QHeaderView.Stretch)
         head.resizeSection(1, 210)
-        head.resizeSection(2, 215)
+        head.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        head.resizeSection(3, 215)
         self.files_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.files_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.files_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -1606,9 +1673,10 @@ class MainWindow(QMainWindow):
                 name.setCheckState(Qt.Checked if file.is_local else Qt.Unchecked)
                 self.files_table.setItem(row, 0, name)
                 self.files_table.setItem(row, 1, QTableWidgetItem())
+                self.files_table.setItem(row, 2, QTableWidgetItem())
                 action = QPushButton()
                 action.clicked.connect(lambda checked=False, row=row: self._row_action(row))
-                self.files_table.setCellWidget(row, 2, action)
+                self.files_table.setCellWidget(row, 3, action)
                 self._paint_job(job)
         if self.rows:
             self._show_workspace()
@@ -1692,7 +1760,7 @@ class MainWindow(QMainWindow):
             self._row_action(self.rows[jobs[0].drive_file.id])
 
     def _row_action(self, row: int) -> None:
-        action = self.files_table.cellWidget(row, 2).text()
+        action = self.files_table.cellWidget(row, 3).text()
         self.files_table.selectRow(row)
         job = self._row_job(row)
         if action == "Reintentar subida":
@@ -1754,7 +1822,8 @@ class MainWindow(QMainWindow):
         if job.status in {"transcribiendo", "descargando"}:
             state += " · " + progress_display(job.progress, job.message)
         self.files_table.item(row, 1).setText(state)
-        action = self.files_table.cellWidget(row, 2)
+        self.files_table.item(row, 2).setText(job.language_label)
+        action = self.files_table.cellWidget(row, 3)
         if job.status == "error de subida" and job.can_upload:
             label = "Reintentar subida"
         elif job.readable:
@@ -1983,7 +2052,7 @@ class MainWindow(QMainWindow):
         for action in (self.upload_selected_action, self.upload_ready_action, self.trash_action):
             action.setEnabled(not busy)
         for job in self.jobs.values():
-            button = self.files_table.cellWidget(self.rows[job.drive_file.id], 2)
+            button = self.files_table.cellWidget(self.rows[job.drive_file.id], 3)
             button.setEnabled(not busy or job.readable)
 
     def closeEvent(self, event) -> None:
