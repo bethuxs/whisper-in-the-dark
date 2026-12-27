@@ -25,7 +25,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
 from PySide6.QtCore import QFileSystemWatcher, QSignalBlocker, QSize, QThread, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -143,34 +143,41 @@ MEDIA_EXTENSIONS = {
     ".wma",
 }
 
+ROYAL_BLUE = "#4169E1"
+ROYAL_DARK = "#2849AC"
+
 APP_STYLESHEET = """
-QMainWindow, QDialog, QWidget { background: #f6f8f7; color: #192e2b; font-size: 14px; }
+QWidget { font-size: 14px; }
 QLabel { background: transparent; }
-QLabel#appTitle { font-size: 22px; font-weight: 700; }
-QFrame#emptyCard { background: white; border: 1px solid #d5dfdc; border-radius: 14px; }
+QLabel#appTitle { font-size: 22px; font-weight: 700; color: palette(window-text); }
+QFrame#emptyCard { background: palette(base); border: 1px solid #CED8EF; border-radius: 14px; }
 QLabel#emptyTitle { font-size: 27px; font-weight: 650; }
 QLabel#detailTitle { font-size: 18px; font-weight: 650; }
-QLabel#muted, QStatusBar { color: #45605a; }
-QPushButton, QLineEdit {
-    background: white; border: 1px solid #bdcec9; border-radius: 6px;
+QLabel#muted, QStatusBar { color: #475879; }
+QPushButton, QLineEdit, QComboBox {
+    background: palette(base); border: 1px solid #8799BE; border-radius: 6px;
     min-height: 34px; padding: 0 12px;
 }
-QPushButton:hover { background: #eef6f3; border-color: #509083; }
-QPushButton[role="primary"] { background: #176456; color: white; border-color: #176456; }
-QPushButton[role="primary"]:hover { background: #124e44; }
-QPushButton:disabled, QPushButton[role="primary"]:disabled {
-    background: #e9eeec; color: #657670; border-color: #d4ddda;
+QPushButton { color: palette(link); }
+QPushButton:hover, QComboBox:hover { background: #EAF0FF; border-color: palette(highlight); }
+QPushButton:pressed { background: #DCE5FF; }
+QPushButton[role="primary"] { background: palette(highlight); color: white; border-color: palette(highlight); }
+QPushButton[role="primary"]:hover { background: palette(link); }
+QPushButton[role="primary"]:pressed { background: #1C3681; }
+QPushButton:disabled, QComboBox:disabled, QLineEdit:disabled, QPushButton[role="primary"]:disabled {
+    background: #E8EDF8; color: #596884; border-color: #CED8EF;
 }
-QPushButton:focus, QLineEdit:focus, QCheckBox:focus { border: 2px solid #2577b7; }
+QPushButton:focus, QPushButton[role="primary"]:focus, QLineEdit:focus, QCheckBox:focus,
+QComboBox:focus, QTableWidget:focus, QPlainTextEdit:focus { border: 2px solid #233F93; }
 QPushButton::menu-indicator { subcontrol-position: right center; right: 3px; }
-QTableWidget, QPlainTextEdit, QMenu {
-    background: white; alternate-background-color: #f7faf9;
-    border: 1px solid #d5dfdc; border-radius: 6px;
-    selection-background-color: #c4e7df; selection-color: #132e28;
+QTableWidget, QPlainTextEdit, QMenu, QComboBox QAbstractItemView {
+    background: palette(base); alternate-background-color: palette(alternate-base);
+    border: 1px solid #CED8EF; border-radius: 6px;
+    selection-background-color: #DBE5FF; selection-color: #17274D;
 }
-QHeaderView::section { background: #eaf1ee; color: #36564d; border: none; padding: 8px; }
+QHeaderView::section { background: #EAF0FF; color: #354B78; border: none; padding: 8px; }
 QMenu::item { padding: 7px 18px; }
-QMenu::item:selected { background: #daeee7; }
+QMenu::item:selected { background: #DBE5FF; color: #17274D; }
 QPlainTextEdit { padding: 8px; }
 """
 
@@ -1296,7 +1303,7 @@ def format_exception(exc: Exception) -> str:
     return str(exc)
 
 
-def make_icon(name: str, color: str = "#334155") -> QIcon:
+def make_icon(name: str, color: str = ROYAL_DARK) -> QIcon:
     if qta is None:
         return QIcon()
     try:
@@ -1308,7 +1315,7 @@ def make_icon(name: str, color: str = "#334155") -> QIcon:
 def app_window_icon() -> QIcon:
     if APP_ICON_PATH.exists():
         return QIcon(str(APP_ICON_PATH))
-    return make_icon("fa5s.file-audio", "#1a73e8")
+    return make_icon("fa5s.file-audio", ROYAL_BLUE)
 
 
 def app_icon_pixmap(size: int = 56):
@@ -1321,7 +1328,7 @@ def configure_button(
     role: str = "default",
     tooltip: str = "",
 ) -> None:
-    icon_color = "#ffffff" if role in {"primary", "success", "danger"} else "#174ea6"
+    icon_color = "#ffffff" if role in {"primary", "success", "danger"} else ROYAL_DARK
     button.setProperty("role", role)
     button.setIcon(make_icon(icon_name, icon_color))
     button.setIconSize(QSize(17, 17))
@@ -1342,6 +1349,20 @@ def configure_table(table: QTableWidget) -> None:
 
 def apply_desktop_theme(application: QApplication) -> None:
     application.setStyle("Fusion")
+    palette = application.style().standardPalette()
+    role = QPalette.ColorRole
+    for color_role, color in {
+        role.Window: "#F4F7FF", role.WindowText: "#17274D",
+        role.Base: "#FFFFFF", role.AlternateBase: "#F5F8FF", role.Text: "#17274D",
+        role.Button: "#EAF0FF", role.ButtonText: ROYAL_DARK,
+        role.Highlight: ROYAL_BLUE, role.HighlightedText: "#FFFFFF", role.Accent: ROYAL_BLUE,
+        role.Link: ROYAL_DARK, role.LinkVisited: "#233F93", role.PlaceholderText: "#596884",
+        role.ToolTipBase: "#17274D", role.ToolTipText: "#FFFFFF",
+    }.items():
+        palette.setColor(color_role, QColor(color))
+    for color_role in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, color_role, QColor("#596884"))
+    application.setPalette(palette)
     application.setStyleSheet(APP_STYLESHEET)
 
 
@@ -1397,7 +1418,7 @@ class MainWindow(QMainWindow):
         hero.setSpacing(14)
         hero.addStretch()
         symbol = QLabel()
-        symbol.setPixmap(make_icon("fa5s.file-audio", "#23685e").pixmap(48, 48))
+        symbol.setPixmap(make_icon("fa5s.file-audio", ROYAL_BLUE).pixmap(48, 48))
         hero.addWidget(symbol, alignment=Qt.AlignCenter)
         title = QLabel("Elige un audio o vídeo para transcribir")
         title.setObjectName("emptyTitle")
@@ -2065,6 +2086,7 @@ class MainWindow(QMainWindow):
 
 def main() -> int:
     ensure_runtime_dirs()
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
