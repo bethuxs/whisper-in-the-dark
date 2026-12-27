@@ -1415,6 +1415,23 @@ def apply_desktop_theme(application: QApplication) -> None:
     application.setStyleSheet(APP_STYLESHEET)
 
 
+class CopyTranscriptButton(QPushButton):
+    def __init__(self) -> None:
+        super().__init__("Copiar")
+        configure_button(self, "fa5s.copy", tooltip="Copiar la transcripción completa")
+        self.set_transcript("")
+        self.clicked.connect(self._copy)
+
+    def set_transcript(self, text: str) -> None:
+        self._text = text
+        self.setEnabled(bool(text))
+        self.setText("Copiar")
+
+    def _copy(self) -> None:
+        QApplication.clipboard().setText(self._text)
+        self.setText("Copiado")
+
+
 class TranscriptHistoryDialog(QDialog):
     def __init__(self, store: StateStore, parent: QWidget) -> None:
         super().__init__(parent)
@@ -1444,6 +1461,8 @@ class TranscriptHistoryDialog(QDialog):
         configure_button(self.open_button, "fa5s.external-link-alt", "primary")
         self.open_button.clicked.connect(self._open_txt)
         heading.addWidget(self.open_button)
+        self.copy_button = CopyTranscriptButton()
+        heading.addWidget(self.copy_button)
         layout.addLayout(heading)
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
@@ -1468,12 +1487,14 @@ class TranscriptHistoryDialog(QDialog):
         self.table.setVisible(bool(entries))
         self.preview.setVisible(bool(entries))
         self.open_button.setVisible(bool(entries))
+        self.copy_button.setVisible(bool(entries))
         self._preview_selection()
         self.open()
         self.table.setFocus()
 
     def _preview_selection(self) -> Path | None:
         self.preview.clear()
+        self.copy_button.set_transcript("")
         self.open_button.setEnabled(False)
         selected = self.table.selectionModel().selectedRows()
         if not selected:
@@ -1490,6 +1511,7 @@ class TranscriptHistoryDialog(QDialog):
             return None
         self.preview.setPlaceholderText("El TXT está vacío.")
         self.preview.setPlainText(text)
+        self.copy_button.set_transcript(text)
         self.open_button.setEnabled(True)
         return path
 
@@ -1635,6 +1657,8 @@ class MainWindow(QMainWindow):
         self.open_transcript_button = QPushButton("Abrir TXT")
         self.open_transcript_button.clicked.connect(self.open_selected_transcript)
         detail_header.addWidget(self.open_transcript_button)
+        self.copy_transcript_button = CopyTranscriptButton()
+        detail_header.addWidget(self.copy_transcript_button)
         detail.addLayout(detail_header)
         self.metadata = QLabel()
         self.metadata.setTextFormat(Qt.PlainText)
@@ -2138,6 +2162,8 @@ class MainWindow(QMainWindow):
         self.transcript_preview.clear()
         self.transcript_preview.hide()
         self.open_transcript_button.hide()
+        self.copy_transcript_button.hide()
+        self.copy_transcript_button.set_transcript("")
         self.metadata.clear()
         self.detail.setVisible(bool(jobs))
         if len(jobs) != 1:
@@ -2161,6 +2187,8 @@ class MainWindow(QMainWindow):
             self.transcript_preview.setPlainText(text)
             self.transcript_preview.show()
             self.open_transcript_button.show()
+            self.copy_transcript_button.set_transcript(text)
+            self.copy_transcript_button.show()
         if job.status == "resultado anterior":
             info += "\nResultado anterior · La versión del original no se pudo verificar."
         elif job.status == "original modificado":

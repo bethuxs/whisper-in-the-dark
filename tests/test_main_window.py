@@ -364,3 +364,41 @@ def test_history_refreshes_from_workspace_and_handles_empty_results(window, tmp_
     assert history.preview.toPlainText() == ""
     history.reject()
     assert window.transcribe_button.text() == "Transcribir 1 archivo"
+
+
+@pytest.mark.parametrize("view", ["workspace", "history"])
+def test_copy_entire_displayed_transcript(window, tmp_path, qapp, view):
+    source = tmp_path / "Interview.wav"
+    source.touch()
+    file = app.DriveFile.from_local(source)
+    txt = tmp_path / "interview.txt"
+    text = "Primera línea.\nSegunda línea con café\u00a0y té.\n"
+    txt.write_text(text)
+    window.state_store.mark_processed(file, str(txt))
+
+    if view == "workspace":
+        window._files_loaded(([file], ""))
+        window.files_table.selectRow(0)
+        button = window.copy_transcript_button
+        preview = window.transcript_preview
+        table = window.files_table
+    else:
+        window.history_button.click()
+        history = window.history_dialog
+        button = history.copy_button
+        preview = history.preview
+        table = history.table
+
+    preview.find("café")
+    assert preview.textCursor().selectedText() == "café"
+    assert button.isVisible() and button.isEnabled()
+    QTest.keyClick(button, Qt.Key_Space)
+    assert qapp.clipboard().text() == text
+    assert button.text() == "Copiado"
+    table.clearSelection()
+    assert not button.isEnabled()
+    assert button.text() == "Copiar"
+    txt.write_text("")
+    table.selectRow(0)
+    assert not button.isEnabled()
+    assert qapp.clipboard().text() == text
