@@ -26,7 +26,9 @@ The desktop interface is in Spanish. The steps below use the labels shown in the
 4. When a file finishes, the **Idioma** column shows the language and how it was chosen, for example **Portugués (autodetectado)** or **Portugués (manual)**. Older results without language metadata show **Sin registrar**.
 5. Click **Ver texto** to read the transcript in the application or **Abrir TXT** to open it in your system's text editor.
 
-When you select a file again, **Ver texto** retrieves the saved transcript if the source still matches the processed version. Older transcripts appear as **Resultado anterior** when the source version cannot be verified.
+Click **“Transcripciones guardadas”** on the start screen or above the workspace to browse previous results, newest first. Select a row to read the text, or click **“Abrir TXT”** to open it in your editor. This works without the original recording or a Google connection. The list includes transcripts recorded in the local history and additional TXT files in `transcripts/`.
+
+When you select a source file again, **Ver texto** retrieves the saved transcript if the source still matches the processed version. Older transcripts appear as **Resultado anterior** when the source version cannot be verified.
 
 Transcripts are stored in `transcripts/` and processing history in `state/`. The application preserves your original local files.
 

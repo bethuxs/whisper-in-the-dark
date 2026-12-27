@@ -273,6 +273,13 @@ class DriveTarget:
     id: str
 
 
+@dataclass(frozen=True)
+class SavedTranscript:
+    name: str
+    path: Path
+    saved_at: float
+
+
 class StateStore:
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or STATE_DB_PATH
@@ -315,6 +322,30 @@ class StateStore:
                          "selected_language", "detected_language"):
                 if name not in columns:
                     connection.execute(f"ALTER TABLE drive_files ADD COLUMN {name} TEXT")
+
+    def saved_transcripts(self) -> list[SavedTranscript]:
+        # The database keeps the latest result per source; earlier TXT files can still exist.
+        entries: dict[Path, SavedTranscript] = {}
+        with self._connect() as connection:
+            rows = connection.execute("""
+                SELECT name, transcript_path, CAST(strftime('%s', last_processed_at) AS INTEGER) AS saved_at
+                FROM drive_files WHERE COALESCE(transcript_path, '') <> ''
+                ORDER BY last_processed_at
+            """)
+            for row in rows:
+                path = (BASE_DIR / row["transcript_path"]).resolve()
+                entries[path] = SavedTranscript(row["name"], path, row["saved_at"] or 0)
+        for path in TRANSCRIPTS_DIR.glob("*.txt"):
+            path = path.resolve()
+            if path in entries or not path.is_file():
+                continue
+            try:
+                saved_at = path.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            name = re.sub(r"^(?:[0-9a-f]{32}|\d{14}_[0-9a-f]{8})_", "", path.stem)
+            entries[path] = SavedTranscript(name, path, saved_at)
+        return sorted(entries.values(), key=lambda entry: (-entry.saved_at, entry.name.casefold(), str(entry.path)))
 
     def restore(self, file: DriveFile) -> TranscriptionJob:
         self.record_seen(file)
@@ -1384,6 +1415,90 @@ def apply_desktop_theme(application: QApplication) -> None:
     application.setStyleSheet(APP_STYLESHEET)
 
 
+class TranscriptHistoryDialog(QDialog):
+    def __init__(self, store: StateStore, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.store = store
+        self.setWindowTitle("Transcripciones guardadas")
+        self.setWindowIcon(app_window_icon())
+        self.resize(880, 540)
+        layout = QVBoxLayout(self)
+        self.table = QTableWidget(0, 2)
+        self.table.setAccessibleName(self.windowTitle())
+        self.table.setHorizontalHeaderLabels(["Archivo", "Fecha"])
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        configure_table(self.table)
+        layout.addWidget(self.table, 1)
+        heading = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setObjectName("detailTitle")
+        self.title.setTextFormat(Qt.PlainText)
+        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        heading.addWidget(self.title, 1)
+        self.open_button = QPushButton("Abrir TXT")
+        configure_button(self.open_button, "fa5s.external-link-alt", "primary")
+        self.open_button.clicked.connect(self._open_txt)
+        heading.addWidget(self.open_button)
+        layout.addLayout(heading)
+        self.preview = QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        self.preview.setAccessibleName("Texto guardado")
+        layout.addWidget(self.preview, 1)
+        self.table.itemSelectionChanged.connect(self._preview_selection)
+
+    def show_history(self) -> None:
+        entries = self.store.saved_transcripts()
+        with QSignalBlocker(self.table):
+            self.table.clearContents()
+            self.table.setRowCount(len(entries))
+            for row, entry in enumerate(entries):
+                name = QTableWidgetItem(entry.name)
+                name.setToolTip(str(entry.path))
+                name.setData(Qt.UserRole, str(entry.path))
+                self.table.setItem(row, 0, name)
+                date = time.strftime("%d/%m/%Y %H:%M", time.localtime(entry.saved_at)) if entry.saved_at else "—"
+                self.table.setItem(row, 1, QTableWidgetItem(date))
+            if entries:
+                self.table.selectRow(0)
+        self.table.setVisible(bool(entries))
+        self.preview.setVisible(bool(entries))
+        self.open_button.setVisible(bool(entries))
+        self._preview_selection()
+        self.open()
+        self.table.setFocus()
+
+    def _preview_selection(self) -> Path | None:
+        self.preview.clear()
+        self.open_button.setEnabled(False)
+        selected = self.table.selectionModel().selectedRows()
+        if not selected:
+            self.title.setText("Selecciona una transcripción." if self.table.rowCount()
+                               else "Todavía no hay transcripciones guardadas.")
+            return None
+        item = self.table.item(selected[0].row(), 0)
+        self.title.setText(item.text())
+        path = Path(item.data(Qt.UserRole))
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            self.preview.setPlaceholderText(f"No se puede leer el TXT. Comprueba que existe y tienes acceso a {path}.")
+            return None
+        self.preview.setPlaceholderText("El TXT está vacío.")
+        self.preview.setPlainText(text)
+        self.open_button.setEnabled(True)
+        return path
+
+    def _open_txt(self) -> None:
+        path = self._preview_selection()
+        if path and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            QMessageBox.warning(self, "Abrir TXT", "El sistema no pudo abrir un editor para este archivo.")
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -1393,6 +1508,7 @@ class MainWindow(QMainWindow):
 
         self.drive_client = DriveClient()
         self.state_store = StateStore()
+        self.history_dialog: TranscriptHistoryDialog | None = None
         self.rows: dict[str, int] = {}
         self.jobs: dict[str, TranscriptionJob] = {}
         self.review_worker: UploadReviewWorker | None = None
@@ -1428,6 +1544,10 @@ class MainWindow(QMainWindow):
         header.addWidget(self.app_icon_label)
         header.addWidget(self.app_title_label)
         header.addStretch()
+        self.history_button = QPushButton("Transcripciones guardadas")
+        configure_button(self.history_button, "fa5s.history")
+        self.history_button.clicked.connect(self._show_history)
+        header.addWidget(self.history_button)
         layout.addLayout(header)
 
         self.empty = QFrame()
@@ -1554,6 +1674,11 @@ class MainWindow(QMainWindow):
         self.log_output.document().setMaximumBlockCount(4000)
         log_layout.addWidget(self.log_output)
         self.local_files_button.setFocus()
+
+    def _show_history(self) -> None:
+        if self.history_dialog is None:
+            self.history_dialog = TranscriptHistoryDialog(self.state_store, self)
+        self.history_dialog.show_history()
 
     def _show_workspace(self) -> None:
         if not self.workspace.isHidden():

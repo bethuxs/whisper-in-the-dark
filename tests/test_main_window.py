@@ -13,6 +13,7 @@ from tests.test_helpers_and_drive import sample_file
 @pytest.fixture
 def window(monkeypatch, tmp_path, qapp):
     monkeypatch.setattr(app, "TOKEN_FILE", tmp_path / "token.json")
+    monkeypatch.setattr(app, "TRANSCRIPTS_DIR", tmp_path / "transcripts")
     monkeypatch.setattr(app, "STATE_DB_PATH", tmp_path / "history.sqlite")
     monkeypatch.setattr(app, "validate_credentials_file", lambda: (True, "Credenciales válidas"))
     monkeypatch.setattr(app.MainWindow, "_show_system_notification", Mock())
@@ -32,7 +33,7 @@ def test_empty_and_drive_setup(window, monkeypatch, qapp):
     assert not window.app_icon_label.pixmap().isNull()
     assert not window.workspace.isVisible()
     assert {button.text() for button in window.findChildren(QPushButton) if button.isVisible()} == {
-        "Elegir archivos", "Importar de Google Drive",
+        "Elegir archivos", "Importar de Google Drive", "Transcripciones guardadas",
     }
     assert len(window.findChildren(QTableWidget)) == 1
     monkeypatch.setattr(app, "validate_credentials_file", lambda: (False, "Falta el JSON"))
@@ -293,3 +294,73 @@ def test_job_without_parent_keeps_local_result(window, tmp_path):
     assert window.transcript_preview.toPlainText() == "texto"
     assert not window.upload_selected_action.isVisible()
     assert not window.upload_ready_action.isVisible()
+
+
+def test_start_screen_browses_saved_text_without_the_sources(window, tmp_path, monkeypatch, qapp):
+    app.TRANSCRIPTS_DIR.mkdir()
+    old_txt = app.TRANSCRIPTS_DIR / ("a" * 32 + "_Interview.txt")
+    old_txt.write_text("Primera versión")
+    original = tmp_path / "Interview.wav"
+    original.touch()
+    source = app.DriveFile.from_local(original)
+    store = window.state_store
+    store.mark_processed(source, str(old_txt))
+    new_txt = app.TRANSCRIPTS_DIR / "new.txt"
+    new_txt.write_text("Última versión")
+    store.mark_processed(source, str(new_txt))
+    original.unlink()
+
+    missing = tmp_path / "missing.txt"
+    store.mark_processed(sample_file(id="remote", name="Drive.wav"), str(missing))
+    reopened = app.MainWindow()
+    reopened.resize(1024, 700)
+    reopened.show()
+    try:
+        assert reopened.empty.isVisible()
+        reopened.history_button.click()
+        history = reopened.history_dialog
+        assert history.isVisible()
+        assert history.table.rowCount() == 3
+        rows = {history.table.item(i, 0).text(): i for i in range(3)}
+        assert set(rows) == {"Interview", "Interview.wav", "Drive.wav"}
+        history.table.selectRow(rows["Interview.wav"])
+        assert history.preview.toPlainText() == "Última versión"
+        opener = Mock(return_value=True)
+        monkeypatch.setattr(app.QDesktopServices, "openUrl", opener)
+        history.open_button.click()
+        assert opener.call_args.args[0].toLocalFile() == str(new_txt)
+        history.table.selectRow(rows["Interview"])
+        assert history.preview.toPlainText() == "Primera versión"
+        history.table.selectRow(rows["Drive.wav"])
+        assert history.preview.toPlainText() == ""
+        assert not history.open_button.isEnabled()
+        assert str(missing) in history.preview.placeholderText()
+        QTest.keyClick(history, Qt.Key_Escape)
+        assert reopened.empty.isVisible() and not reopened.jobs
+        assert reopened.drive_client.service is None
+    finally:
+        reopened.close()
+
+
+def test_history_refreshes_from_workspace_and_handles_empty_results(window, tmp_path, monkeypatch):
+    window.history_button.click()
+    history = window.history_dialog
+    assert "Todavía no hay" in history.title.text()
+    history.reject()
+    source = tmp_path / "Meeting.wav"
+    source.touch()
+    import_local(window, monkeypatch, source)
+    assert window.workspace.isVisible() and window.history_button.isVisible()
+    txt = tmp_path / "result.txt"
+    txt.write_text("Acta")
+    window.state_store.mark_processed(window._row_job(0).drive_file, str(txt))
+    window.history_button.click()
+    assert history.preview.toPlainText() == "Acta"
+    txt.unlink()
+    opener = Mock()
+    monkeypatch.setattr(app.QDesktopServices, "openUrl", opener)
+    history.open_button.click()
+    opener.assert_not_called()
+    assert history.preview.toPlainText() == ""
+    history.reject()
+    assert window.transcribe_button.text() == "Transcribir 1 archivo"
